@@ -61,7 +61,7 @@ chmod +x symlink2file
 ```bash 
 git clone https://github.com/vmikk/symlink2file
 cd symlink2file
-go build -ldflags="-s -w" symlink2file.go
+go build -ldflags="-s -w" -o symlink2file .
 ```
 
 This will create an executable named `symlink2file` in the current directory.
@@ -70,10 +70,10 @@ This will create an executable named `symlink2file` in the current directory.
 For cross-platform compatibility, you can use the `GOOS` and `GOARCH` environment variables to specify the target platform. For example:
 
 ```bash
-GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" symlink2file.go -o symlink2file-linux-amd64
-GOOS=linux GOARCH=arm64 go build -ldflags="-s -w" symlink2file.go -o symlink2file-linux-arm64
-GOOS=darwin GOARCH=amd64 go build -ldflags="-s -w" symlink2file.go -o symlink2file-darwin-amd64
-GOOS=darwin GOARCH=arm64 go build -ldflags="-s -w" symlink2file.go -o symlink2file-darwin-arm64
+GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o symlink2file-linux-amd64 .
+GOOS=linux GOARCH=arm64 go build -ldflags="-s -w" -o symlink2file-linux-arm64 .
+GOOS=darwin GOARCH=amd64 go build -ldflags="-s -w" -o symlink2file-darwin-amd64 .
+GOOS=darwin GOARCH=arm64 go build -ldflags="-s -w" -o symlink2file-darwin-arm64 .
 ```
 
 ### Run tests

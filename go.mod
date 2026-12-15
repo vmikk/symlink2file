@@ -1,6 +1,6 @@
 module github.com/vmikk/symlink2file
 
-go 1.26.3
+go 1.22
 
 require (
 	github.com/briandowns/spinner v1.23.2

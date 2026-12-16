@@ -5,22 +5,31 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 )
 
-const (
-	version = "1.3.0" // Program version
-)
+// Program version (can be set at build time with -ldflags "-X main.version=...")
+var version = "1.4.0"
 
 // Global flag variables
 var (
 	noBackup       bool
 	brokenSymlinks string
 	noRecurse      bool
+	verbose        bool
 )
+
+// Exit codes
+const (
+	exitProblems    = 1   // Some symlinks could not be replaced (errors or skipped symlinks)
+	exitInterrupted = 130 // Interrupted by a signal
+)
+
+// Exit code set by the command
+var exitCode int
 
 // Help message
 var customUsageTemplate = `%ssymlink2file%s - converts symbolic links to regular files
@@ -46,56 +55,80 @@ var customUsageTemplate = `%ssymlink2file%s - converts symbolic links to regular
 
 // Root command definition
 var rootCmd = &cobra.Command{
-	Use:     "symlink2file [directory]",
-	Short:   "",
-	Long:    "",
-	Version: version,
-	Args:    cobra.ExactArgs(1),
-	RunE: func(cmd *cobra.Command, args []string) error {
-		// Convert to absolute path
-		targetDir, err := filepath.Abs(args[0])
-		if err != nil {
-			return fmt.Errorf("error resolving path: %w", err)
-		}
+	Use:           "symlink2file [directory]",
+	Short:         "",
+	Long:          "",
+	Version:       version,
+	Args:          cobra.ExactArgs(1),
+	SilenceErrors: true, // Errors are printed once, by main
+	RunE:          run,
+}
 
-		// Create context that can be cancelled by signals
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
+func run(cmd *cobra.Command, args []string) error {
+	// Arguments and flags are valid at this point: further errors should not print the usage text
+	cmd.SilenceUsage = true
 
-		// Handle signals for graceful shutdown
-		sigChan := make(chan os.Signal, 1)
-		signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
-		go func() {
-			<-sigChan
-			coloredPrintf(blueColor, "\nReceived interrupt signal, stopping...\n")
-			cancel()
-		}()
+	root, err := resolveRoot(args[0])
+	if err != nil {
+		return err
+	}
 
-		// Process symlinks
-		processedSymlinks := make(map[string]bool)
-		stopSpinner := startWorkingSpinner()
-		defer stopSpinner()
-		if err := processSymlinks(ctx, targetDir, &noBackup, &noRecurse, brokenSymlinks, processedSymlinks); err != nil {
-			stopSpinner()
-			if ctx.Err() != nil {
-				coloredPrintf(blueColor, "Operation cancelled.\n")
-				os.Exit(130) // Exit code for interrupted by signal
-			}
-			return fmt.Errorf("processing symlinks: %w", err)
-		}
-		stopSpinner()
+	log := newLogger(verbose)
+	opts := options{
+		backup:       !noBackup,
+		recurse:      !noRecurse,
+		deleteBroken: brokenSymlinks == "delete",
+	}
 
-		// Count the number of processed symlinks
-		count := 0
-		for _, processed := range processedSymlinks {
-			if processed {
-				count++
-			}
-		}
+	// Create context that can be cancelled by signals
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stopSignals := handleSignals(cancel, log)
+	defer stopSignals()
 
-		coloredPrintf(greenColor, "Symlink replacement complete. Processed %d symlinks.\n", count)
+	// Process symlinks
+	st := &stats{}
+	start := time.Now()
+	stopProgress := log.startProgress(st)
+	err = newWalker(ctx, root, opts, st, log).run()
+	stopProgress()
+
+	if ctx.Err() != nil {
+		log.Summary(st, time.Since(start), true)
+		exitCode = exitInterrupted
 		return nil
-	},
+	}
+	if err != nil {
+		return fmt.Errorf("processing symlinks: %w", err)
+	}
+
+	log.Summary(st, time.Since(start), false)
+	if st.failed() {
+		exitCode = exitProblems
+	}
+	return nil
+}
+
+// handleSignals cancels the processing on SIGINT or SIGTERM (e.g., at the end of a SLURM job's time limit).
+// The item being copied is cleaned up and the symlink is kept;
+// a second signal terminates the program immediately.
+func handleSignals(cancel context.CancelFunc, log *logger) (stop func()) {
+	sigChan := make(chan os.Signal, 1)
+	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
+	done := make(chan struct{})
+	go func() {
+		select {
+		case sig := <-sigChan:
+			signal.Stop(sigChan) // Restore the default handling, so that the next signal terminates the program
+			log.Warnf("Received %v signal, stopping (send it again to terminate immediately)...", sig)
+			cancel()
+		case <-done:
+		}
+	}()
+	return func() {
+		signal.Stop(sigChan)
+		close(done)
+	}
 }
 
 func init() {
@@ -103,23 +136,30 @@ func init() {
 	rootCmd.Flags().BoolVarP(&noBackup, "no-backup", "b", false, "Skip creating backups of replaced symlinks")
 	rootCmd.Flags().BoolVarP(&noRecurse, "no-recurse", "r", false, "Process only the specified directory, skip subdirectories")
 	rootCmd.Flags().StringVarP(&brokenSymlinks, "broken-symlinks", "s", "keep", "Action for broken symlinks: 'keep' or 'delete'")
+	rootCmd.Flags().BoolVar(&verbose, "verbose", false, "Report every replaced symlink")
 
 	// Disable automatic flag sorting
 	rootCmd.Flags().SortFlags = false
 
-	// Set custom usage template with colors
+	// Set custom usage template (with colors only on a terminal)
+	c := func(color string) string {
+		if stdoutColor {
+			return color
+		}
+		return ""
+	}
 	tmpl := fmt.Sprintf(customUsageTemplate,
-		blueColor, resetColor, // Title
-		greenColor, resetColor, // Usage header
-		blueColor, resetColor, // cmd
-		greyColor, resetColor, // Flags
-		greenColor, resetColor, // Options header
-		greenColor, resetColor, // Examples header
-		greyColor, resetColor, // example 1
-		greyColor, resetColor, // example 2
-		greyColor, resetColor, // example 3
-		greenColor, resetColor, // More information header
-		greyColor, resetColor, // URL link
+		c(blueColor), c(resetColor), // Title
+		c(greenColor), c(resetColor), // Usage header
+		c(blueColor), c(resetColor), // cmd
+		c(greyColor), c(resetColor), // Flags
+		c(greenColor), c(resetColor), // Options header
+		c(greenColor), c(resetColor), // Examples header
+		c(greyColor), c(resetColor), // example 1
+		c(greyColor), c(resetColor), // example 2
+		c(greyColor), c(resetColor), // example 3
+		c(greenColor), c(resetColor), // More information header
+		c(greyColor), c(resetColor), // URL link
 	)
 	rootCmd.SetUsageTemplate(tmpl)
 
@@ -143,7 +183,8 @@ func init() {
 // Main function - entry point using Cobra
 func main() {
 	if err := rootCmd.Execute(); err != nil {
-		coloredPrintf(redColor, "Error: %v\n", err)
+		printError("Error: %v", err)
 		os.Exit(1)
 	}
+	os.Exit(exitCode)
 }

@@ -1,38 +1,53 @@
 
-## Load Bats helpers
+## Load Bats helpers; run each test in its own temporary directory
 setup() {
     load 'test_helper/bats-support/load'
     load 'test_helper/bats-assert/load'
     load 'test_helper/bats-file/load'
+
+    ## Binary under test (override with SYMLINK2FILE_BIN)
+    BIN="${SYMLINK2FILE_BIN:-$BATS_TEST_DIRNAME/../symlink2file}"
+    cd "$BATS_TEST_TMPDIR"
+}
+
+skip_if_root() {
+    if [[ $(id -u) -eq 0 ]]; then
+        skip "permission checks do not apply to root"
+    fi
+}
+
+## No temporary files of symlink2file left anywhere below the given directory
+assert_no_leftovers() {
+    run find "$1" -name '.symlink2file-tmp-*'
+    assert_output ""
 }
 
 @test "can run symlink2file" {
-    ./symlink2file -h
+    "$BIN" -h
 }
 
 @test "symlinking workflow ok" {
-    rm -rf ./test_files ./test_symlinks/
     mkdir -p ./test_files ./test_symlinks/
     echo 111 > test_files/111.txt
     ln -s "$(pwd)/test_files/111.txt" "./test_symlinks/111.txt"
-    
+
     ## Check if links are correctly created
     assert_symlink_to test_files/111.txt test_symlinks/111.txt
 }
 
 
 @test "broken links, keep" {
-    rm -rf ./test_files ./test_symlinks/
     mkdir -p ./test_files ./test_symlinks/
     echo 111 > test_files/111.txt
     ln -s "$(pwd)/test_files/111.txt" "./test_symlinks/111.txt"
     ln -s "$(pwd)/test_files/222.txt" "./test_symlinks/222.txt"
-    
+
     ## MD5 of original file
     original_md5=$(md5sum ./test_files/111.txt | awk '{ print $1 }')
 
     ## Replace symlinks
-    ./symlink2file --broken-symlinks keep ./test_symlinks
+    run "$BIN" --broken-symlinks keep ./test_symlinks
+    assert_success
 
     ## Original and symlinked files are OK
     assert_exist ./test_files/111.txt
@@ -50,20 +65,20 @@ setup() {
 
     ## MD5 of replaced symlink
     replaced_md5=$(md5sum ./test_symlinks/111.txt | awk '{ print $1 }')
-    
+
     ## Validate MD5
-    assert_equal $original_md5 $replaced_md5 
+    assert_equal $original_md5 $replaced_md5
 }
 
 @test "broken links, delete" {
-    rm -rf ./test_files ./test_symlinks/
     mkdir -p ./test_files ./test_symlinks/
     echo 111 > test_files/111.txt
     ln -s "$(pwd)/test_files/111.txt" "./test_symlinks/111.txt"
     ln -s "$(pwd)/test_files/222.txt" "./test_symlinks/222.txt"
-    
-    ./symlink2file --broken-symlinks delete ./test_symlinks
-    
+
+    run "$BIN" --broken-symlinks delete ./test_symlinks
+    assert_success
+
     ## Original and symlinked files are OK
     assert_exist ./test_files/111.txt
     assert_exist ./test_symlinks/111.txt
@@ -79,17 +94,17 @@ setup() {
 
 
 @test "backup enabled" {
-    rm -rf ./test_files ./test_symlinks/
     mkdir -p ./test_files ./test_symlinks/
     echo 111 > test_files/111.txt
     ln -s "$(pwd)/test_files/111.txt" "./test_symlinks/111.txt"
-    
+
     ## No backup dir prior the run, symlink present
     assert_dir_not_exists ./test_symlinks/.symlink2file/
     assert_link_exists ./test_symlinks/111.txt
 
-    ./symlink2file ./test_symlinks
-    
+    run "$BIN" ./test_symlinks
+    assert_success
+
     ## Backup dir created, symlink inside
     assert_dir_exists ./test_symlinks/.symlink2file/
     assert_link_exists ./test_symlinks/.symlink2file/111.txt
@@ -101,17 +116,17 @@ setup() {
 
 
 @test "backup disabled" {
-    rm -rf ./test_files ./test_symlinks/
     mkdir -p ./test_files ./test_symlinks/
     echo 111 > test_files/111.txt
     ln -s "$(pwd)/test_files/111.txt" "./test_symlinks/111.txt"
-    
+
     ## No backup dir prior the run, symlink present
     assert_dir_not_exists ./test_symlinks/.symlink2file/
     assert_link_exists ./test_symlinks/111.txt
 
-    ./symlink2file --no-backup ./test_symlinks
-    
+    run "$BIN" --no-backup ./test_symlinks
+    assert_success
+
     ## Backup dir is missing
     assert_dir_not_exists ./test_symlinks/.symlink2file/
 
@@ -121,8 +136,6 @@ setup() {
 }
 
 @test "multiple files, md5" {
-
-    rm -rf ./test_files ./test_symlinks/
     mkdir -p ./test_files ./test_symlinks/
 
     ## Generate 10 random files of 100kB each
@@ -136,58 +149,58 @@ setup() {
     done
 
     ## Replace symlinks
-    ./symlink2file ./test_symlinks
+    run "$BIN" ./test_symlinks
+    assert_success
 
     ## Compare MD5 checksums of original files and replaced symlinks
     for file in ./test_files/*; do
 
         filename=$(basename "$file")
-        
+
         ## Calculate MD5 checksums
         original_md5=$(md5sum "$file" | awk '{print $1}')
         replaced_md5=$(md5sum ./test_symlinks/"${filename}" | awk '{print $1}')
 
         ## Validate MD5s
-        assert_equal $original_md5 $replaced_md5 
+        assert_equal $original_md5 $replaced_md5
     done
 }
 
 @test "chained symlinks resolve correctly" {
-    rm -rf ./test_files ./test_symlinks/
     mkdir -p ./test_files ./test_symlinks/
-    
+
     # Create original file
     echo "test content for symlink2file" > test_files/original.txt
-    
+
     # Create chain of symlinks
     ln -s "$(pwd)/test_files/original.txt" "./test_files/link1.txt"
     ln -s "$(pwd)/test_files/link1.txt" "./test_files/link2.txt"
     ln -s "$(pwd)/test_files/link2.txt" "./test_symlinks/final.txt"
-    
+
     # Verify initial state
     assert_file_exists ./test_files/original.txt
     assert_symlink_to test_files/original.txt test_files/link1.txt
     assert_symlink_to test_files/link1.txt test_files/link2.txt
     assert_symlink_to test_files/link2.txt test_symlinks/final.txt
-    
+
     # Replace symlink
-    ./symlink2file ./test_symlinks
-    
+    run "$BIN" ./test_symlinks
+    assert_success
+
     # Verify the final symlink was replaced with a regular file
     assert_file_exists     ./test_symlinks/final.txt
     assert_link_not_exists ./test_symlinks/final.txt
-    
+
     # Verify content matches
     original_md5=$(md5sum ./test_files/original.txt | awk '{ print $1 }')
     final_md5=$(md5sum ./test_symlinks/final.txt | awk '{ print $1 }')
     assert_equal $original_md5 $final_md5
-    
+
     # Verify backup was created
     assert_link_exists ./test_symlinks/.symlink2file/final.txt
 }
 
 @test "directory symlinks are materialized and nested symlinks are replaced" {
-    rm -rf ./test_files ./test_symlinks/
     mkdir -p ./test_files/source_dir/subdir ./test_symlinks/
 
     echo "root file" > ./test_files/source_dir/root.txt
@@ -197,7 +210,8 @@ setup() {
     ln -s "$(pwd)/test_files/shared.txt" "./test_files/source_dir/linked.txt"
     ln -s "$(pwd)/test_files/source_dir" "./test_symlinks/dirlink"
 
-    ./symlink2file ./test_symlinks
+    run "$BIN" ./test_symlinks
+    assert_success
 
     assert_dir_exists ./test_symlinks/dirlink
     assert_link_not_exists ./test_symlinks/dirlink
@@ -222,4 +236,9 @@ setup() {
 
     assert_dir_exists ./test_files/source_dir
     assert_link_exists ./test_files/source_dir/linked.txt
+
+    ## No nested backups inside the copied directory
+    assert_dir_not_exists ./test_symlinks/dirlink/.symlink2file
+}
+
 }

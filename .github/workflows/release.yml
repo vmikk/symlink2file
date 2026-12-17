@@ -1,0 +1,52 @@
+# Build static binaries and publish them as a GitHub release when a version tag (e.g., 1.4.0 or v1.4.0) is pushed
+
+name: Release
+
+on:
+  push:
+    tags:
+      - '[0-9]+.[0-9]+.[0-9]+*'
+      - 'v[0-9]+.[0-9]+.[0-9]+*'
+
+permissions:
+  contents: write
+
+jobs:
+
+  release:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v6
+
+    - name: Set up Go
+      uses: actions/setup-go@v6
+      with:
+        go-version: '1.26'
+
+    - name: Vet and unit tests
+      run: |
+        go vet ./...
+        go test ./...
+
+    - name: Build static binaries
+      env:
+        CGO_ENABLED: "0"   # Static binaries, independent of the glibc version on HPC systems
+      run: |
+        version="${GITHUB_REF_NAME#v}"
+        mkdir -p dist
+        for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+          os="${target%/*}"
+          arch="${target#*/}"
+          GOOS="$os" GOARCH="$arch" go build -trimpath \
+            -ldflags="-s -w -X main.version=${version}" \
+            -o "dist/symlink2file-${os}-${arch}" .
+        done
+        cd dist && sha256sum symlink2file-* > SHA256SUMS
+
+    - name: Check the version of the Linux binary
+      run: ./dist/symlink2file-linux-amd64 --version | grep -F "${GITHUB_REF_NAME#v}"
+
+    - name: Create GitHub release
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes

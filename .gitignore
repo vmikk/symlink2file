@@ -19,3 +19,7 @@ symlink2file
 
 # Go workspace file
 go.work
+
+# Test data (created by older versions of the tests)
+test_files/
+test_symlinks/

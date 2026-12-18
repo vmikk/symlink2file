@@ -88,6 +88,22 @@ but work again once moved back.
 Messages about problems are printed to stderr; actions and the final summary are printed to stdout.
 
 
+## Using on HPC systems
+
+- **Check the amount of data first.** Every replaced symlink becomes a full copy, which counts against your storage quota 
+  (check it with `mmlsquota` on GPFS / IBM Storage Scale, or `lfs quota` on Lustre). 
+  `du -sh dir` shows the current size, and `du -shLl dir` the size after all symlinks are replaced.
+- **Run it in a batch job**, not on a login node: copying large amounts of data creates heavy I/O.
+- **Interruptions are safe.** On SIGTERM (sent by SLURM when a job reaches its time limit) or Ctrl-C, 
+  the copy in progress is stopped and cleaned up within a fraction of a second, and the symlink is kept. 
+  Run the tool again to continue where it stopped. 
+  If the process is killed with SIGKILL, temporary files (`.symlink2file-tmp-*`) may remain; 
+  they are reported by the next run and can be deleted.
+- **Progress in job logs.** When the output is not a terminal, a progress line is printed every 60 seconds. 
+  Use `--verbose` to log every replaced symlink.
+- **Ownership and ACLs.** Copies are owned by the user running the tool. 
+  ACLs and extended attributes are not copied: new files get the default ACL of their directory.
+
 
 ## Installation
 

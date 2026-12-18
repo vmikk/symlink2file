@@ -43,6 +43,41 @@ This command will replace all symlinks in `./path/to/directory` with their targe
 without creating backups, 
 and will delete any broken symlinks found.
 
+### How symlinks are handled
+
+- **Symlink to a file**: replaced with a copy of the file, with the same permissions and modification time.
+- **Symlink to a directory**: replaced with a copy of the whole directory tree.
+  Symlinks inside the directory are replaced with copies of their targets, resolved from their original location 
+  (so relative symlinks keep pointing to the same files).
+  A directory symlink pointing to its own ancestor directory (e.g., `..`) would be copied into itself endlessly, so it is skipped;
+  such cycles inside a copied directory are kept as symlinks.
+  Note that a symlink to a large directory (e.g., a shared reference database) copies all of its data - see [Using on HPC systems](#using-on-hpc-systems).
+- **Broken symlink**: kept or deleted, depending on `--broken-symlinks`.
+  A symlink counts as broken only if its target does not exist (or the symlink chain is circular).
+  If the target exists but cannot be accessed (e.g., permission denied or an I/O error), 
+  the symlink is reported as an error and never deleted.
+- **Symlink to another type of file** (device, named pipe, socket): skipped.
+- The directory given as the argument may itself be a symlink (e.g., `~/scratch`): 
+  the directory it points to is processed, and the symlink itself is kept.
+
+### Backups and restoring
+
+Before a symlink is replaced or deleted, a copy of the symlink itself (not of the data) is saved 
+in the `.symlink2file` directory next to it. 
+If a backup with the same name already exists and points to a different target, 
+the new backup gets a numbered name (`name.~1~`, `name.~2~`, ...).
+
+To restore a symlink, move its backup back:
+```bash
+# Symlink to a file
+mv -f dir/.symlink2file/name dir/name
+
+# Symlink to a directory
+rm -r dir/name && mv dir/.symlink2file/name dir/name
+```
+
+Relative symlinks look broken inside `.symlink2file` (they are one directory level deeper), 
+but work again once moved back.
 
 ## Installation
 

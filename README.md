@@ -79,6 +79,16 @@ rm -r dir/name && mv dir/.symlink2file/name dir/name
 Relative symlinks look broken inside `.symlink2file` (they are one directory level deeper), 
 but work again once moved back.
 
+### Exit status
+
+- `0`: all symlinks were handled (including broken symlinks kept or deleted as requested);
+- `1`: some symlinks could not be replaced (errors or skipped symlinks, see the messages), or a fatal error occurred;
+- `130`: interrupted by a signal (SIGINT or SIGTERM).
+
+Messages about problems are printed to stderr; actions and the final summary are printed to stdout.
+
+
+
 ## Installation
 
 `symlink2file` can be installed either by downloading a pre-compiled binary or by compiling the source code manually. 

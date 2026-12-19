@@ -21,6 +21,7 @@ type options struct {
 	backup       bool // Keep a copy of each replaced or deleted symlink in .symlink2file/
 	recurse      bool // Descend into subdirectories
 	deleteBroken bool // Delete broken symlinks instead of keeping them
+	fsync        bool // Flush each copied file to disk before it replaces the symlink
 }
 
 // walker processes all symlinks under a root directory
@@ -158,7 +159,7 @@ func (w *walker) handleBroken(path string) {
 }
 
 func (w *walker) replaceFile(path string) {
-	n, err := replaceSymlinkWithFile(w.ctx, path, w.backupFunc(path))
+	n, err := replaceSymlinkWithFile(w.ctx, path, w.opts.fsync, w.backupFunc(path))
 	if err != nil {
 		w.fail(path, "cannot replace symlink", err)
 		return
@@ -181,7 +182,7 @@ func (w *walker) replaceDir(path string) {
 	}
 
 	w.log.Infof("Copying directory %s (from %s)", path, target)
-	tc := newTreeCopier(w.ctx, w.opts.deleteBroken, w.st, w.log)
+	tc := newTreeCopier(w.ctx, w.opts, w.st, w.log)
 	if err := replaceSymlinkWithDirectory(path, target, tc, w.backupFunc(path)); err != nil {
 		w.fail(path, "cannot replace symlink", err)
 		return

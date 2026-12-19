@@ -36,8 +36,8 @@ func copyData(ctx context.Context, dst, src *os.File) (int64, error) {
 }
 
 // writeCopy copies the open regular file src (described by info) into the open file dst,
-// applies the permissions of src, and flushes dst to disk
-func writeCopy(ctx context.Context, dst, src *os.File, info fs.FileInfo) (int64, error) {
+// applies the permissions of src, and, if fsync is set, flushes dst to disk
+func writeCopy(ctx context.Context, dst, src *os.File, info fs.FileInfo, fsync bool) (int64, error) {
 	n, err := copyData(ctx, dst, src)
 	if err != nil {
 		return n, err
@@ -48,8 +48,10 @@ func writeCopy(ctx context.Context, dst, src *os.File, info fs.FileInfo) (int64,
 	if err := dst.Chmod(info.Mode().Perm()); err != nil {
 		return n, fmt.Errorf("error setting file mode: %w", err)
 	}
-	if err := dst.Sync(); err != nil {
-		return n, fmt.Errorf("error syncing file: %w", err)
+	if fsync {
+		if err := dst.Sync(); err != nil {
+			return n, fmt.Errorf("error syncing file: %w", err)
+		}
 	}
 	return n, nil
 }
@@ -57,9 +59,11 @@ func writeCopy(ctx context.Context, dst, src *os.File, info fs.FileInfo) (int64,
 // Replace a symlink with a copy of the regular file it points to.
 // The copy is written to a temporary file in the same directory and then renamed over the symlink,
 // which replaces it atomically: if the process is killed, the symlink is either intact or already replaced.
+// With fsync, the data reaches the disk before the rename, so this also holds if the system crashes;
+// without it, a crash shortly after the rename may leave an empty or truncated file in place of the symlink.
 // beforeCommit (optional; e.g., the backup of the symlink) runs just before the rename.
 // Returns the number of bytes copied.
-func replaceSymlinkWithFile(ctx context.Context, symlinkPath string, beforeCommit func() error) (int64, error) {
+func replaceSymlinkWithFile(ctx context.Context, symlinkPath string, fsync bool, beforeCommit func() error) (int64, error) {
 	src, err := os.Open(symlinkPath) // Follows the symlink
 	if err != nil {
 		return 0, err
@@ -86,7 +90,7 @@ func replaceSymlinkWithFile(ctx context.Context, symlinkPath string, beforeCommi
 		}
 	}()
 
-	n, err := writeCopy(ctx, tempFile, src, info)
+	n, err := writeCopy(ctx, tempFile, src, info, fsync)
 	if err != nil {
 		return n, err
 	}
@@ -188,17 +192,17 @@ func idOf(info fs.FileInfo) (fileID, bool) {
 // treeCopier copies a directory tree, replacing the symlinks inside it with copies of their targets.
 // Symlinks are resolved from their original location, so relative symlinks keep pointing to the same files.
 type treeCopier struct {
-	ctx          context.Context
-	deleteBroken bool
-	st           *stats
-	log          *logger
-	dstRoot      string          // Temporary directory receiving the copy
-	finalRoot    string          // Path the copy will be moved to (used in messages)
-	active       map[fileID]bool // Source directories being copied (to detect cycles)
+	ctx       context.Context
+	opts      options // Uses deleteBroken and fsync
+	st        *stats
+	log       *logger
+	dstRoot   string          // Temporary directory receiving the copy
+	finalRoot string          // Path the copy will be moved to (used in messages)
+	active    map[fileID]bool // Source directories being copied (to detect cycles)
 }
 
-func newTreeCopier(ctx context.Context, deleteBroken bool, st *stats, log *logger) *treeCopier {
-	return &treeCopier{ctx: ctx, deleteBroken: deleteBroken, st: st, log: log, active: make(map[fileID]bool)}
+func newTreeCopier(ctx context.Context, opts options, st *stats, log *logger) *treeCopier {
+	return &treeCopier{ctx: ctx, opts: opts, st: st, log: log, active: make(map[fileID]bool)}
 }
 
 // display converts a path inside the temporary copy to the path it will have after the copy is moved into place
@@ -277,7 +281,7 @@ func (tc *treeCopier) copySymlinkTarget(src, dst string) error {
 		if !isBroken(err) {
 			return err
 		}
-		if tc.deleteBroken {
+		if tc.opts.deleteBroken {
 			tc.st.brokenDeleted.Add(1)
 			tc.log.Warnf("Omitting broken symlink from the copy: %s", tc.display(dst))
 			return nil
@@ -339,7 +343,7 @@ func (tc *treeCopier) copyFile(src, dst string) error {
 	if err != nil {
 		return err
 	}
-	n, err := writeCopy(tc.ctx, out, in, info)
+	n, err := writeCopy(tc.ctx, out, in, info, tc.opts.fsync)
 	if closeErr := out.Close(); err == nil && closeErr != nil {
 		err = closeErr
 	}

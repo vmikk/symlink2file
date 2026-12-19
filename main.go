@@ -19,6 +19,7 @@ var (
 	noBackup       bool
 	brokenSymlinks string
 	noRecurse      bool
+	noFsync        bool
 	verbose        bool
 )
 
@@ -78,6 +79,7 @@ func run(cmd *cobra.Command, args []string) error {
 		backup:       !noBackup,
 		recurse:      !noRecurse,
 		deleteBroken: brokenSymlinks == "delete",
+		fsync:        !noFsync,
 	}
 
 	// Create context that can be cancelled by signals
@@ -136,6 +138,7 @@ func init() {
 	rootCmd.Flags().BoolVarP(&noBackup, "no-backup", "b", false, "Skip creating backups of replaced symlinks")
 	rootCmd.Flags().BoolVarP(&noRecurse, "no-recurse", "r", false, "Process only the specified directory, skip subdirectories")
 	rootCmd.Flags().StringVarP(&brokenSymlinks, "broken-symlinks", "s", "keep", "Action for broken symlinks: 'keep' or 'delete'")
+	rootCmd.Flags().BoolVar(&noFsync, "no-fsync", false, "Do not flush each copied file to disk (faster for many small files,\nbut a system crash shortly after the run may leave incomplete copies)")
 	rootCmd.Flags().BoolVar(&verbose, "verbose", false, "Report every replaced symlink")
 
 	// Disable automatic flag sorting

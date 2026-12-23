@@ -113,34 +113,36 @@ func TestIsBroken(t *testing.T) {
 }
 
 func TestReplaceSymlinkWithFile(t *testing.T) {
-	dir := tempDir(t)
-	target := filepath.Join(dir, "target")
-	writeFile(t, target, "content")
-	if err := os.Chmod(target, 0640); err != nil {
-		t.Fatal(err)
-	}
-	link := filepath.Join(dir, "link")
-	symlink(t, target, link)
+	for _, fsync := range []bool{true, false} {
+		dir := tempDir(t)
+		target := filepath.Join(dir, "target")
+		writeFile(t, target, "content")
+		if err := os.Chmod(target, 0640); err != nil {
+			t.Fatal(err)
+		}
+		link := filepath.Join(dir, "link")
+		symlink(t, target, link)
 
-	n, err := replaceSymlinkWithFile(context.Background(), link, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n != int64(len("content")) {
-		t.Errorf("copied %d bytes, want %d", n, len("content"))
-	}
-	if isSymlink(t, link) {
-		t.Fatal("symlink was not replaced")
-	}
-	if got := readFile(t, link); got != "content" {
-		t.Errorf("content = %q", got)
-	}
-	info, _ := os.Stat(link)
-	if info.Mode().Perm() != 0640 {
-		t.Errorf("mode = %v, want 0640", info.Mode().Perm())
-	}
-	if left := tempEntries(t, dir); len(left) > 0 {
-		t.Errorf("temporary files left: %v", left)
+		n, err := replaceSymlinkWithFile(context.Background(), link, fsync, nil)
+		if err != nil {
+			t.Fatalf("fsync=%v: %v", fsync, err)
+		}
+		if n != int64(len("content")) {
+			t.Errorf("fsync=%v: copied %d bytes, want %d", fsync, n, len("content"))
+		}
+		if isSymlink(t, link) {
+			t.Fatalf("fsync=%v: symlink was not replaced", fsync)
+		}
+		if got := readFile(t, link); got != "content" {
+			t.Errorf("fsync=%v: content = %q", fsync, got)
+		}
+		info, _ := os.Stat(link)
+		if info.Mode().Perm() != 0640 {
+			t.Errorf("fsync=%v: mode = %v, want 0640", fsync, info.Mode().Perm())
+		}
+		if left := tempEntries(t, dir); len(left) > 0 {
+			t.Errorf("fsync=%v: temporary files left: %v", fsync, left)
+		}
 	}
 }
 
@@ -153,7 +155,7 @@ func TestReplaceSymlinkWithFileKeepsSymlinkOnFailure(t *testing.T) {
 
 	// Failing backup: the symlink must stay as it is
 	backupErr := errors.New("backup failed")
-	if _, err := replaceSymlinkWithFile(context.Background(), link, func() error { return backupErr }); !errors.Is(err, backupErr) {
+	if _, err := replaceSymlinkWithFile(context.Background(), link, true, func() error { return backupErr }); !errors.Is(err, backupErr) {
 		t.Fatalf("expected the backup error, got %v", err)
 	}
 	if !isSymlink(t, link) {
@@ -163,7 +165,7 @@ func TestReplaceSymlinkWithFileKeepsSymlinkOnFailure(t *testing.T) {
 	// Cancelled context: the copy stops, the symlink stays
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := replaceSymlinkWithFile(ctx, link, nil); !errors.Is(err, context.Canceled) {
+	if _, err := replaceSymlinkWithFile(ctx, link, true, nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected context.Canceled, got %v", err)
 	}
 	if !isSymlink(t, link) {
@@ -237,7 +239,7 @@ func TestReplaceSymlinkWithDirectory(t *testing.T) {
 	symlink(t, src, link)
 
 	st := &stats{}
-	tc := newTreeCopier(context.Background(), false, st, newLogger(false))
+	tc := newTreeCopier(context.Background(), options{fsync: true}, st, newLogger(false))
 	if err := replaceSymlinkWithDirectory(link, src, tc, nil); err != nil {
 		t.Fatal(err)
 	}

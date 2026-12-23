@@ -533,3 +533,46 @@ assert_no_leftovers() {
 
     assert_equal "$before" "$after"
 }
+
+@test "--no-fsync replaces file and directory symlinks" {
+    mkdir -p d src
+    echo a > a.txt
+    echo b > src/b.txt
+    ln -s "$(pwd)/a.txt" d/a.txt
+    ln -s "$(pwd)/src" d/dir
+
+    run "$BIN" --no-fsync d
+    assert_success
+
+    assert_link_not_exists d/a.txt
+    assert_link_not_exists d/dir
+    assert_equal "$(cat d/a.txt)" "a"
+    assert_equal "$(cat d/dir/b.txt)" "b"
+    assert_link_exists d/.symlink2file/a.txt
+    assert_no_leftovers d
+}
+
+@test "--no-fsync skips fsync calls" {
+    command -v strace >/dev/null || skip "strace is not installed"
+    strace -o /dev/null true 2>/dev/null || skip "tracing is not permitted"
+
+    ## One symlink to a file and one to a directory containing a file: two copied files
+    make_tree() {
+        rm -rf d src
+        mkdir -p d src
+        echo a > a.txt
+        echo b > src/b.txt
+        ln -s "$(pwd)/a.txt" d/a.txt
+        ln -s "$(pwd)/src" d/dir
+    }
+
+    make_tree
+    run strace -f -e trace=fsync -o trace.log "$BIN" d
+    assert_success
+    assert_equal "$(grep -c 'fsync(' trace.log)" "2"
+
+    make_tree
+    run strace -f -e trace=fsync -o trace.log "$BIN" --no-fsync d
+    assert_success
+    assert_equal "$(grep -c 'fsync(' trace.log)" "0"
+}

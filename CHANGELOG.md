@@ -1,5 +1,11 @@
 # `symlink2file` changelog
 
+## [1.5.0] - 2026-12-24
+
+### Added
+- `--no-fsync` option to skip flushing each copied file to disk. This speeds up runs with many small files on parallel file systems (e.g., GPFS), but a system crash shortly after the run may leave empty or truncated copies. By default, every copy is still flushed before it replaces the symlink.
+
+
 ## [1.4.0] - 2026-12-18
 
 This release makes `symlink2file` safer to use on large shared file systems (e.g., GPFS on HPCs).
